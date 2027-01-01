@@ -106,6 +106,16 @@ class TestSandbox(unittest.TestCase):
         with self.assertRaises(SandboxNotFoundError):
             self.sandbox.suspend()
 
+    def test_suspend_rejects_terminating_sandbox(self):
+        self.mock_k8s_helper.get_sandbox.return_value = {
+            "metadata": {**self.RUNNING["metadata"], "deletionTimestamp": "2026-12-01T00:00:00Z"},
+        }
+        self.mock_k8s_helper.patch_sandbox_operating_mode.return_value = self.SUSPENDED
+        with self.assertRaisesRegex(SandboxNotFoundError, "terminating"):
+            self.sandbox.suspend()
+        self.mock_k8s_helper.patch_sandbox_operating_mode.assert_not_called()
+        self.mock_k8s_helper.wait_for_sandbox_ready.assert_not_called()
+
     def test_suspend_rejects_mode_changed_during_wait(self):
         self.mock_k8s_helper.get_sandbox.return_value = self.RUNNING
         self.mock_k8s_helper.patch_sandbox_operating_mode.return_value = self.SUSPENDED

@@ -351,6 +351,9 @@ class K8sHelper:
                         continue
                     if event["type"] in ["ADDED", "MODIFIED"]:
                         sandbox_object = event['object']
+                        if (sandbox_object.get("metadata") or {}).get("deletionTimestamp"):
+                            w.stop()
+                            raise SandboxNotFoundError(f"Sandbox '{name}' is terminating")
                         status = sandbox_object.get('status') or {}
                         conditions = status.get('conditions', [])
                         for cond in conditions:
