@@ -1733,6 +1733,41 @@ func TestResolveSandboxName_FailsFastOnTerminalClaim(t *testing.T) {
 	})
 }
 
+func TestResolveSandboxName_Context(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		watchFails bool
+		want       error
+	}{
+		{"cancel starting watch", true, context.Canceled},
+		{"cancel during watch", false, context.Canceled},
+		{"deadline", false, ErrTimeout},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, claims := newTestClient(t, claimNotReady("pending", "AdoptionPending"))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			claims.PrependWatchReactor("sandboxclaims", func(ktesting.Action) (bool, watch.Interface, error) {
+				if tc.want == context.Canceled {
+					cancel()
+					if tc.watchFails {
+						return true, nil, ctx.Err()
+					}
+				}
+				return true, watch.NewRaceFreeFake(), nil
+			})
+			timeout := 5 * time.Second
+			if tc.want == ErrTimeout {
+				timeout = 0
+			}
+			_, err := c.k8s.resolveSandboxName(ctx, "pending", "default", "", timeout, c.tracer, c.svcName)
+			if !errors.Is(err, tc.want) || (tc.want == context.Canceled && errors.Is(err, ErrTimeout)) {
+				t.Fatalf("resolveSandboxName error = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
 // With a pinned UID, a same-name replacement or a terminating claim must fail
 // resolution instead of binding the handle to another claim's sandbox.
 func TestResolveSandboxName_PinnedUID(t *testing.T) {
