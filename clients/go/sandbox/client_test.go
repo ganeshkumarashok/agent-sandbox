@@ -941,6 +941,86 @@ func TestClient_CreateSandbox_InvalidCreateOptions(t *testing.T) {
 	}
 }
 
+func TestClient_GetSandboxByName(t *testing.T) {
+	c, claims := newTestClient(t)
+	c.opts.Namespace = "workspaces"
+	c.opts.WaitForTermination = true
+	cr := newOperatingModeCR("workspace", sandboxv1beta1.SandboxOperatingModeRunning, readyCond(seedGeneration))
+	cr.Namespace = c.opts.Namespace
+	cr.Status.PodIPs = []string{"10.0.0.1"}
+	agents := fakeagents.NewSimpleClientset()
+	if err := agents.Tracker().Create(sandboxGVR, cr, cr.Namespace); err != nil {
+		t.Fatal(err)
+	}
+	c.k8s.AgentsClient = agents.AgentsV1beta1()
+
+	ctx := t.Context()
+	sb, err := c.GetSandboxByName(ctx, cr.Name, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.DeleteAll(ctx)
+	if !sb.IsReady() || sb.ClaimName() != "" || sb.SandboxName() != cr.Name || sb.PodIP() != "10.0.0.1" {
+		t.Fatalf("unexpected handle after DeleteAll: ready=%v claim=%q sandbox=%q ip=%q", sb.IsReady(), sb.ClaimName(), sb.SandboxName(), sb.PodIP())
+	}
+	if err := sb.Disconnect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cr.Status.PodIPs = []string{"10.0.0.2"}
+	if err := agents.Tracker().Update(sandboxGVR, cr, cr.Namespace); err != nil {
+		t.Fatal(err)
+	}
+	if err := sb.Open(ctx); err != nil || sb.PodIP() != "10.0.0.2" {
+		t.Fatalf("reconnect: ip=%q err=%v", sb.PodIP(), err)
+	}
+	if err := sb.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sb.IsReady() {
+		t.Fatal("Close left the connection open")
+	}
+	cr.UID = "replacement"
+	if err := agents.Tracker().Update(sandboxGVR, cr, cr.Namespace); err != nil {
+		t.Fatal(err)
+	}
+	if err := sb.Open(ctx); !errors.Is(err, ErrSandboxDeleted) {
+		t.Fatalf("Open after replacement: got %v, want ErrSandboxDeleted", err)
+	}
+	if actions := claims.Actions(); len(actions) != 0 {
+		t.Fatalf("unexpected claim operations: %v", actions)
+	}
+}
+
+func TestClient_GetSandboxByName_State(t *testing.T) {
+	c, _ := newTestClient(t)
+	agents := fakeagents.NewSimpleClientset()
+	c.k8s.AgentsClient = agents.AgentsV1beta1()
+	ctx := t.Context()
+	if _, err := c.GetSandboxByName(ctx, "", "default"); err == nil {
+		t.Fatal("empty name must not fall through to claim creation")
+	}
+	if _, err := c.GetSandboxByName(ctx, "missing", "default"); !errors.Is(err, ErrSandboxDeleted) {
+		t.Fatalf("missing Sandbox: got %v, want ErrSandboxDeleted", err)
+	}
+	cr := newOperatingModeCR("workspace", sandboxv1beta1.SandboxOperatingModeRunning, readyCond(seedGeneration-1))
+	agents.PrependReactor("get", "sandboxes", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, cr.DeepCopy(), nil
+	})
+	if _, err := c.GetSandboxByName(ctx, cr.Name, cr.Namespace); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("stale Ready: got %v, want ErrNotReady", err)
+	}
+	cr.Spec.OperatingMode = sandboxv1beta1.SandboxOperatingModeSuspended
+	sb, err := c.GetSandboxByName(ctx, cr.Name, cr.Namespace)
+	if err != nil || sb.IsReady() || sb.SandboxName() != cr.Name {
+		t.Fatalf("expected a disconnected suspended handle, got %v, %v", sb, err)
+	}
+	now := metav1.Now()
+	cr.DeletionTimestamp = &now
+	if _, err := c.GetSandboxByName(ctx, cr.Name, cr.Namespace); !errors.Is(err, ErrSandboxDeleted) {
+		t.Fatalf("terminating Sandbox: got %v, want ErrSandboxDeleted", err)
+	}
+}
+
 func TestClient_GetSandbox_Reattach_WithoutClientWarmPoolName(t *testing.T) {
 	agentsCS := fakeagents.NewClientset()
 	extensionsCS := fakeextensions.NewClientset()
