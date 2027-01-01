@@ -452,7 +452,7 @@ func (h *K8sHelper) resolveSandboxName(ctx context.Context, claimName, namespace
 		watcher, err := h.ExtensionsClient.SandboxClaims(namespace).Watch(ctx, listOpts)
 		if err != nil {
 			if ctx.Err() != nil {
-				retErr := fmt.Errorf("%w: sandbox name not resolved for claim %s within %s", ErrTimeout, claimName, timeout)
+				retErr := claimResolutionContextError(ctx, claimName, timeout)
 				recordError(span, retErr)
 				return "", retErr
 			}
@@ -485,11 +485,18 @@ func (h *K8sHelper) resolveSandboxName(ctx context.Context, claimName, namespace
 	}
 }
 
+func claimResolutionContextError(ctx context.Context, claimName string, timeout time.Duration) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("%w: sandbox name not resolved for claim %s within %s", ErrTimeout, claimName, timeout)
+	}
+	return fmt.Errorf("resolving sandbox name for claim %s: %w", claimName, ctx.Err())
+}
+
 func (h *K8sHelper) drainClaimWatch(ctx context.Context, watcher watch.Interface, claimName string, expectedUID types.UID, timeout time.Duration) (string, bool, error) {
 	for {
 		select {
 		case <-ctx.Done():
-			return "", false, fmt.Errorf("%w: sandbox name not resolved for claim %s within %s", ErrTimeout, claimName, timeout)
+			return "", false, claimResolutionContextError(ctx, claimName, timeout)
 		case event, ok := <-watcher.ResultChan():
 			if !ok {
 				return "", false, nil
