@@ -653,6 +653,11 @@ func (h *K8sHelper) waitForSandboxState(ctx context.Context, sandboxName, namesp
 		}
 		list, listErr := h.AgentsClient.Sandboxes(namespace).List(ctx, listOpts)
 		if listErr == nil {
+			// A new Sandbox may not exist yet, but a UID observed by
+			// Suspend or Resume cannot reappear after deletion.
+			if expectedUID != "" && len(list.Items) == 0 {
+				return nil, fmt.Errorf("%w: sandbox %s deleted during %s wait", ErrSandboxDeleted, sandboxName, desc)
+			}
 			for i := range list.Items {
 				if list.Items[i].Name != sandboxName {
 					continue

@@ -643,6 +643,19 @@ func TestSandbox_SuspendResume_ReplacedSandbox_ReturnsErrSandboxDeleted(t *testi
 	}
 }
 
+func TestSandbox_Suspend_DeletedBeforeWatch(t *testing.T) {
+	cr := newOperatingModeCR("sbx-1", sandboxv1beta1.SandboxOperatingModeRunning)
+	sb, cs := newSuspendTestSandbox(t, cr, true)
+	// The patch succeeded, but the Sandbox disappeared before the first list.
+	cs.PrependReactor("list", "sandboxes", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, &sandboxv1beta1.SandboxList{}, nil
+	})
+
+	if err := sb.Suspend(t.Context(), WithTimeout(time.Second)); !errors.Is(err, ErrSandboxDeleted) {
+		t.Fatalf("Suspend error = %v, want ErrSandboxDeleted", err)
+	}
+}
+
 func TestSandbox_Suspend_ReplacedDuringWait_ReturnsErrSandboxDeleted(t *testing.T) {
 	// The original sandbox is deleted and a same-name replacement takes
 	// over while the suspend wait runs. The replacement already reports
