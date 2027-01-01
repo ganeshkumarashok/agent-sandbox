@@ -30,6 +30,7 @@ import (
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	k8stypes "k8s.io/apimachinery/pkg/types"
 
+	sandboxv1beta1 "sigs.k8s.io/agent-sandbox/api/v1beta1"
 	extv1beta1 "sigs.k8s.io/agent-sandbox/extensions/api/v1beta1"
 )
 
@@ -44,6 +45,7 @@ type Sandbox struct {
 	opts      Options
 	log       logr.Logger
 
+	attachName  string // GetSandboxByName handles must never provision a claim, even after Close.
 	claimName   string
 	claimUID    k8stypes.UID
 	sandboxName string
@@ -267,6 +269,7 @@ func New(_ context.Context, opts Options) (*Sandbox, error) {
 // A claim named by ClaimName is caller-owned and is left in place.
 // Re-opening a handle whose sandbox is suspended returns ErrNotReady and
 // keeps the handle, so Resume can bring the sandbox back.
+// A handle from GetSandboxByName only reconnects to the original Sandbox.
 func (s *Sandbox) Open(ctx context.Context) (retErr error) {
 	select {
 	case s.lifecycleSem <- struct{}{}:
@@ -323,6 +326,9 @@ func (s *Sandbox) Open(ctx context.Context) (retErr error) {
 		}
 	}()
 
+	if s.attachName != "" {
+		return s.openByName(openCtx)
+	}
 	if reconnect {
 		return s.reconnect(openCtx)
 	}
@@ -393,6 +399,39 @@ func (s *Sandbox) adoptClaim(ctx context.Context) (*extv1beta1.SandboxClaim, err
 	}
 	s.log.Info("claim adopted", "claim", name, "namespace", ns)
 	return existing, nil
+}
+
+func (s *Sandbox) openByName(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, s.opts.SandboxReadyTimeout)
+	defer cancel()
+	cr, err := s.readSandboxCR(ctx, s.attachName)
+	if err != nil {
+		return err
+	}
+	if cr.DeletionTimestamp != nil {
+		return fmt.Errorf("%w: sandbox %s is terminating", ErrSandboxDeleted, cr.Name)
+	}
+	if err := s.verifySandboxIdentity(cr); err != nil {
+		return err
+	}
+	if cr.Spec.OperatingMode == sandboxv1beta1.SandboxOperatingModeSuspended {
+		s.setState(extractState(cr))
+		s.setSuspendedLocally(true)
+		s.teardownAfterSuspend()
+		return fmt.Errorf("%w: sandbox %s is suspended; call Resume", ErrNotReady, cr.Name)
+	}
+	if !conditionObserved(cr, sandboxv1beta1.SandboxConditionReady, cr.Generation) {
+		return fmt.Errorf("%w: sandbox %s (conditions: %s)", ErrNotReady, cr.Name, formatConditions(cr.Status.Conditions))
+	}
+	s.setState(extractState(cr))
+	s.connector.SetIdentity(cr.Name)
+	s.connector.SetPodIP(s.PodIP())
+	if err := s.connector.Connect(ctx); err != nil {
+		_ = s.connector.Close()
+		return fmt.Errorf("sandbox: connect to %s: %w", cr.Name, err)
+	}
+	s.setSuspendedLocally(false)
+	return nil
 }
 
 func (s *Sandbox) reconnect(ctx context.Context) error {
@@ -575,7 +614,8 @@ func (s *Sandbox) deleteClaim(ctx context.Context, name string, uid k8stypes.UID
 	return s.k8s.deleteClaim(ctx, name, s.opts.Namespace)
 }
 
-// Close deletes the SandboxClaim and cleans up resources.
+// Close deletes the SandboxClaim and cleans up resources. For a handle from
+// GetSandboxByName, it only releases local resources.
 func (s *Sandbox) Close(ctx context.Context) error {
 	return s.close(ctx, "")
 }

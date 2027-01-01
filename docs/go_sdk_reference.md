@@ -27,6 +27,7 @@ import "sigs.k8s.io/agent-sandbox/clients/go/sandbox"
   - [func \(c \*Client\) DeleteSandbox\(ctx context.Context, claimName, namespace string\) error](<#Client.DeleteSandbox>)
   - [func \(c \*Client\) EnableAutoCleanup\(\) \(stop func\(\)\)](<#Client.EnableAutoCleanup>)
   - [func \(c \*Client\) GetSandbox\(ctx context.Context, claimName, namespace string\) \(\*Sandbox, error\)](<#Client.GetSandbox>)
+  - [func \(c \*Client\) GetSandboxByName\(ctx context.Context, name, namespace string\) \(\*Sandbox, error\)](<#Client.GetSandboxByName>)
   - [func \(c \*Client\) ListActiveSandboxes\(\) \[\]Key](<#Client.ListActiveSandboxes>)
   - [func \(c \*Client\) ListAllSandboxes\(ctx context.Context, namespace string, opts ...ListOption\) \(\[\]string, error\)](<#Client.ListAllSandboxes>)
 - [type Commands](<#Commands>)
@@ -361,6 +362,17 @@ func (c *Client) GetSandbox(ctx context.Context, claimName, namespace string) (*
 ```
 
 GetSandbox retrieves an existing sandbox by claim name. Returns the cached handle if connected, otherwise re\-attaches. Re\-attaching returns ErrSandboxDeleted if the claim is being deleted or was replaced. A suspended sandbox returns a handle that is not ready; call Resume on it. If re\-attaching fails, the Client keeps tracking the previous handle so that DeleteAll still deletes its claim. It stops tracking that handle if the claim is gone or was replaced.
+
+<a name="Client.GetSandboxByName"></a>
+#### func \(\*Client\) [GetSandboxByName](<https://github.com/kubernetes-sigs/agent-sandbox/blob/main/clients/go/sandbox/client.go>)
+
+```go
+func (c *Client) GetSandboxByName(ctx context.Context, name, namespace string) (*Sandbox, error)
+```
+
+GetSandboxByName connects to an existing Sandbox by its own name, without reading or creating a SandboxClaim. An empty namespace uses the Client default. A suspended Sandbox returns a disconnected handle that can call Resume. For other Sandboxes that are not ready, the method returns ErrNotReady.
+
+The Client does not track this handle. Call Close to release its connection. Neither Close nor DeleteAll deletes the Sandbox.
 
 <a name="Client.ListActiveSandboxes"></a>
 #### func \(\*Client\) [ListActiveSandboxes](<https://github.com/kubernetes-sigs/agent-sandbox/blob/main/clients/go/sandbox/client.go>)
@@ -1466,7 +1478,7 @@ func (s *Sandbox) ClaimName() string
 func (s *Sandbox) Close(ctx context.Context) error
 ```
 
-Close deletes the SandboxClaim and cleans up resources.
+Close deletes the SandboxClaim and cleans up resources. For a handle from GetSandboxByName, it only releases local resources.
 
 <a name="Sandbox.Commands"></a>
 #### func \(\*Sandbox\) [Commands](<https://github.com/kubernetes-sigs/agent-sandbox/blob/main/clients/go/sandbox/sandbox.go>)
@@ -1601,7 +1613,7 @@ Move renames a file or directory \(sandboxd runtime only\). See Files.Move.
 func (s *Sandbox) Open(ctx context.Context) (retErr error)
 ```
 
-Open creates a SandboxClaim and waits for the sandbox to become ready, then discovers the API URL based on the configured connection mode. On failure after claim creation, a claim with a generated name is automatically deleted; if deletion also fails, call Close\(\) to retry. A claim named by ClaimName is caller\-owned and is left in place. Re\-opening a handle whose sandbox is suspended returns ErrNotReady and keeps the handle, so Resume can bring the sandbox back.
+Open creates a SandboxClaim and waits for the sandbox to become ready, then discovers the API URL based on the configured connection mode. On failure after claim creation, a claim with a generated name is automatically deleted; if deletion also fails, call Close\(\) to retry. A claim named by ClaimName is caller\-owned and is left in place. Re\-opening a handle whose sandbox is suspended returns ErrNotReady and keeps the handle, so Resume can bring the sandbox back. A handle from GetSandboxByName only reconnects to the original Sandbox.
 
 <a name="Sandbox.PodIP"></a>
 #### func \(\*Sandbox\) [PodIP](<https://github.com/kubernetes-sigs/agent-sandbox/blob/main/clients/go/sandbox/sandbox.go>)

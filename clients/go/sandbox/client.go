@@ -203,6 +203,33 @@ func (c *Client) GetSandbox(ctx context.Context, claimName, namespace string) (*
 	return c.trackOrAdoptRace(key, sb), nil
 }
 
+// GetSandboxByName connects to an existing Sandbox by its own name, without
+// reading or creating a SandboxClaim. An empty namespace uses the Client default.
+// A suspended Sandbox returns a disconnected handle that can call Resume.
+// For other Sandboxes that are not ready, the method returns ErrNotReady.
+//
+// The Client does not track this handle. Call Close to release its connection.
+// Neither Close nor DeleteAll deletes the Sandbox.
+func (c *Client) GetSandboxByName(ctx context.Context, name, namespace string) (*Sandbox, error) {
+	if !isValidDNSSubdomain(name) {
+		return nil, fmt.Errorf("sandbox: invalid Sandbox name %q", name)
+	}
+	opts := c.opts
+	if namespace != "" {
+		opts.Namespace = namespace
+	}
+	opts.K8sHelper = c.k8s
+	sb, err := New(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	sb.attachName = name
+	if err := sb.Open(ctx); err != nil && !sb.suspendedLocally() {
+		return nil, err
+	}
+	return sb, nil
+}
+
 // trackOrAdoptRace resolves the registry race that both CreateSandbox and
 // GetSandbox can hit: another goroutine may have installed a handle for key
 // while sb was being opened/attached. Under the lock it re-checks for a tracked
