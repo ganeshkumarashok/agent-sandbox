@@ -456,6 +456,19 @@ class TestAsyncK8sHelperWaitForSandboxReady(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(ip, "10.0.0.2")
 
+    async def test_ready_wait_rejects_terminating_sandbox(self):
+        async def stream(*args, **kwargs):
+            yield {"type": "MODIFIED", "object": {
+                "metadata": {"deletionTimestamp": "2026-12-01T00:00:00Z"},
+                "status": {"conditions": [{"type": "Ready", "status": "True"}]},
+            }}
+
+        with patch("k8s_agent_sandbox.async_k8s_helper.watch.Watch") as mock_watch:
+            mock_watch.return_value.stream = stream
+            mock_watch.return_value.close = AsyncMock()
+            with self.assertRaisesRegex(SandboxNotFoundError, "terminating"):
+                await self.helper.wait_for_sandbox_ready("test-sandbox", "default", timeout=5)
+
     async def test_patch_sandbox_operating_mode(self):
         async with client.ApiClient() as api:
             helper = AsyncK8sHelper(api_client=api)

@@ -24,7 +24,7 @@ import urllib3.exceptions
 from pydantic import ValidationError
 from k8s_agent_sandbox.models import AdditionalPodMetadata
 from k8s_agent_sandbox.k8s_helper import K8sHelper
-from k8s_agent_sandbox.exceptions import SandboxClaimFailedError, SandboxMetadataError, SandboxTemplateNotFoundError
+from k8s_agent_sandbox.exceptions import SandboxClaimFailedError, SandboxMetadataError, SandboxNotFoundError, SandboxTemplateNotFoundError
 from k8s_agent_sandbox.constants import CLIENT_REQUEST_TIME_ANNOTATION, SANDBOX_API_GROUP, SANDBOX_API_VERSION, SANDBOX_PLURAL_NAME
 from k8s_agent_sandbox.models import SandboxClaimEnvVar
 
@@ -872,6 +872,19 @@ class TestK8sHelperWatchResourceVersion(unittest.TestCase):
         )
 
         self.assertEqual(ip, "10.0.0.2")
+
+    @patch("k8s_agent_sandbox.k8s_helper.watch.Watch")
+    def test_ready_wait_rejects_terminating_sandbox(
+        self, mock_watch_class, mock_config, mock_api_cls, mock_core_cls
+    ):
+        mock_watch_class.return_value.stream.return_value = [
+            {"type": "MODIFIED", "object": {
+                "metadata": {"deletionTimestamp": "2026-12-01T00:00:00Z"},
+                "status": {"conditions": [{"type": "Ready", "status": "True"}]},
+            }},
+        ]
+        with self.assertRaisesRegex(SandboxNotFoundError, "terminating"):
+            K8sHelper().wait_for_sandbox_ready("test-sandbox", "default", timeout=5)
 
     def test_patch_sandbox_operating_mode(self, mock_config, mock_api_cls, mock_core_cls):
         from kubernetes.client.api.custom_objects_api import CustomObjectsApi

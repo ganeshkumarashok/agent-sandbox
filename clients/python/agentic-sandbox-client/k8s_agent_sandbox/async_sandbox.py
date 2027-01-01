@@ -128,11 +128,13 @@ class AsyncSandbox:
 
     async def _read_lifecycle(self) -> tuple[dict[str, Any], str]:
         """Return the Sandbox and its requested operating mode,
-        and raise if the Sandbox was replaced.
+        and raise if the Sandbox is terminating or was replaced.
         """
         resource = await self.k8s_helper.get_sandbox(self.sandbox_id, self.namespace)
         if resource is None:
             raise SandboxNotFoundError(f"Sandbox '{self.sandbox_id}' no longer exists")
+        if resource["metadata"].get("deletionTimestamp"):
+            raise SandboxNotFoundError(f"Sandbox '{self.sandbox_id}' is terminating")
         uid = resource["metadata"]["uid"]
         if self._lifecycle_uid not in (None, uid):
             raise SandboxNotFoundError(f"Sandbox '{self.sandbox_id}' was replaced")
