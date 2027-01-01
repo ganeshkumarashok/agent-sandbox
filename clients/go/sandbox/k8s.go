@@ -778,7 +778,9 @@ func (h *K8sHelper) verifySandboxAlive(ctx context.Context, name, namespace stri
 		recordError(span, retErr)
 		return nil, retErr
 	}
-	if !isSandboxReady(sb) {
+	// Ready can still describe the old Pod while the controller processes
+	// a suspension request. Let reconnect return a suspended handle instead.
+	if sb.Spec.OperatingMode == sandboxv1beta1.SandboxOperatingModeSuspended || !isSandboxReady(sb) {
 		retErr := fmt.Errorf("sandbox: %s is no longer ready (conditions: %s)", name, formatConditions(sb.Status.Conditions))
 		recordError(span, retErr)
 		return nil, retErr

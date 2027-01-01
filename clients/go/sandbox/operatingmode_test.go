@@ -427,6 +427,7 @@ func TestClient_GetSandbox_Suspended(t *testing.T) {
 		wantSuspended bool
 	}{
 		{"suspended", newOperatingModeCR("sbx-1", sandboxv1beta1.SandboxOperatingModeSuspended, suspendedCond(seedGeneration)), true},
+		{"suspending with stale Ready", newOperatingModeCR("sbx-1", sandboxv1beta1.SandboxOperatingModeSuspended, readyCond(seedGeneration-1)), true},
 		{"suspended and terminating", terminating, false},
 		{"running but not ready", newOperatingModeCR("sbx-1", sandboxv1beta1.SandboxOperatingModeRunning), false},
 	}
